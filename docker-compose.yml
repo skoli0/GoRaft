@@ -1,9 +1,12 @@
-# docker build -t ysf/raftsample .
-# then run: docker-compose up
-# to connect, use IP from `docker network inspect bridge` and see the gateway IP
-# don't use localhost, 127.0.0.1 or 0.0.0.0
-
-version: '3.1'
+# Build and run with Docker or Podman (auto-detected by Makefile):
+#   make provision     # dashboard starts first, then nodes
+# Or manually:
+#   docker build -t ysf/raftsample . && docker compose up
+#   podman build -t ysf/raftsample . && podman compose up
+# After `make provision`, form the cluster with:
+#   make join-cluster
+# raft_address must use compose service names and internal ports (e.g. node_2:1111),
+# not host ports (1112) or localhost.
 
 services:
   node_1:
@@ -70,3 +73,11 @@ services:
     ports:
       - 1115:1111
       - 2225:2221
+
+  dashboard:
+    image: ysf/raftsample-dashboard
+    environment:
+      - DASHBOARD_PORT=3000
+      - DASHBOARD_NODES=node1:http://node_1:2221,node2:http://node_2:2221,node3:http://node_3:2221,node4:http://node_4:2221,node5:http://node_5:2221
+    ports:
+      - 3000:3000
