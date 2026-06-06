@@ -1,15 +1,15 @@
-# Raft Example
+# GoRaft
 
 Straightforward implementation of Raft Consensus.
 
-If you're come from [my Medium's blog](https://yusufs.medium.com/creating-distributed-kv-database-by-implementing-raft-consensus-using-golang-d0884eef2e28) 
+If you're come from [my Medium's blog](https://yusufs.medium.com/creating-distributed-kv-database-by-implementing-raft-consensus-using-golang-d0884eef2e28)
 you should refer to this release version [v.0.0.1-alpha](https://github.com/yusufsyaifudin/raft-sample/releases/tag/v.0.0.1-alpha) or [browse the code here](https://github.com/yusufsyaifudin/raft-sample/tree/v.0.0.1-alpha).
 
 ## Why Another Example?
 
 Copying statement from [another raft repo example](https://github.com/yongman/leto) that
 
-> You can have better comprehension about how `raft protocol` works if you use it. 
+> You can have better comprehension about how `raft protocol` works if you use it.
 
 And, yes! This is another example of implementing Raft using BadgerDB.
 
@@ -19,111 +19,253 @@ Here I try to create the very basic example, where you can create multi leader s
 Then, you can select one server as the Raft Leader and connect it manually using CURL or via Postman.
 This will give you better understanding how to create Raft Cluster rather than another repo which already included `join` command via program's argument or config.
 
-This example also show you how we can create the multiple server read with eventual consistency. 
+This example also show you how we can create the multiple server read with eventual consistency.
 This means that we can read data from any server, but only can do writes and deletes operation through leader server.
 
-## How to run?
+## Quick Start (Docker or Podman)
 
-`git clone` this project or download prebuilt executable files in Release, then set three (3) different config, for example:
-
-Then run 3 server with different program in different terminal tab:
+The recommended workflow starts the **dashboard first** so you can watch the Raft algorithm and cluster formation from the beginning.
 
 ```bash
-$ SERVER_PORT=2221 RAFT_NODE_ID=node1 RAFT_PORT=1111 RAFT_VOL_DIR=node_1_data go run ysf/raftsample/cmd/api
-$ SERVER_PORT=2222 RAFT_NODE_ID=node2 RAFT_PORT=1112 RAFT_VOL_DIR=node_2_data go run ysf/raftsample/cmd/api
-$ SERVER_PORT=2223 RAFT_NODE_ID=node3 RAFT_PORT=1113 RAFT_VOL_DIR=node_3_data go run ysf/raftsample/cmd/api
+make dashboard      # local dashboard, detached — http://localhost:3000
+make provision      # build images, start raft nodes (skips dashboard if already running)
+make join-cluster   # join followers to node1 — watch roles change live
 ```
 
-Or using prebuilt executable:
+| Stage | What you see on the dashboard |
+|-------|-------------------------------|
+| After `make dashboard` | All nodes unreachable |
+| After `make provision` | Five independent **Leaders** (each node bootstrapped alone) |
+| After `make join-cluster` | One **Leader** (node1) and four **Followers** |
+
+To tear down or start fresh:
 
 ```bash
-$ SERVER_PORT=2221 RAFT_NODE_ID=node1 RAFT_PORT=1111 RAFT_VOL_DIR=node_1_data ./raftsample
-$ SERVER_PORT=2222 RAFT_NODE_ID=node2 RAFT_PORT=1112 RAFT_VOL_DIR=node_2_data ./raftsample
-$ SERVER_PORT=2223 RAFT_NODE_ID=node3 RAFT_PORT=1113 RAFT_VOL_DIR=node_3_data ./raftsample
+make down             # stop compose services (local dashboard keeps running)
+make dashboard-stop   # stop local dashboard
+make reset-cluster    # stop containers and wipe persisted raft data
+make clean            # full cleanup: containers, raft data, artifacts, images, local dashboard
+```
+
+### One-command alternative
+
+If you skip `make dashboard`, `make provision` starts a **container** dashboard automatically when port 3000 is free:
+
+```bash
+make provision
+open http://localhost:3000
+make join-cluster
+```
+
+## Container Runtime
+
+This project supports [Docker](https://www.docker.com/) and [Podman](https://podman.io/). The Makefile auto-detects whichever runtime is available — **Podman is preferred when both are installed**.
+
+```bash
+make provision CONTAINER_RUNTIME=docker
+make provision CONTAINER_RUNTIME=podman
+```
+
+Images are built with `podman build` / `docker build` directly, then compose runs with `--no-build` to avoid credential-helper issues when Podman delegates to `docker-compose`.
+
+### macOS Podman setup
+
+Podman runs containers inside a lightweight Linux VM. Start it before any `make` target:
+
+```bash
+brew install podman        # if not installed
+podman machine init --now  # first time only
+podman machine start       # if the VM is stopped
+podman info                # verify
+```
+
+### Compose services
+
+| Service | HTTP (host) | Raft (host) | Internal raft port |
+|---------|-------------|-------------|-------------------|
+| node_1 | localhost:2221 | localhost:1111 | 1111 |
+| node_2 | localhost:2222 | localhost:1112 | 1111 |
+| node_3 | localhost:2223 | localhost:1113 | 1111 |
+| node_4 | localhost:2224 | localhost:1114 | 1111 |
+| node_5 | localhost:2225 | localhost:1115 | 1111 |
+| dashboard | localhost:3000 | — | — |
+
+## Makefile Reference
+
+Run `make` or `make help` to list all targets.
+
+| Target | Description |
+|--------|-------------|
+| `make help` | Print available targets and quick-start commands |
+| `make dashboard` | Start **local** dashboard in background (idempotent; skips if already running) |
+| `make dashboard-stop` | Stop the local background dashboard |
+| `make dashboard-status` | Check whether dashboard is running (local or container) |
+| `make provision` | Build images, ensure dashboard, start five raft nodes (detached) |
+| `make up` | Same as `provision` but raft nodes run in the foreground |
+| `make join-cluster` | Join node2–node5 to node1 via `scripts/join-cluster.sh` |
+| `make start-container-dashboard` | Start only the container dashboard |
+| `make release-dashboard-port` | Force-stop anything on port 3000 (local or container) |
+| `make down` | Stop all compose services |
+| `make reset-cluster` | `make down` + delete `node_*_data` directories |
+| `make clean` | `make down` + stop local dashboard + delete data, `artifacts/`, and images |
+| `make image` | Build the raft node container image |
+| `make dashboard-image` | Build the dashboard container image |
+| `make images` | Build both container images |
+| `make build` | Compile raft + dashboard binaries into `artifacts/` |
+| `make info` | List running raft containers |
+
+Manual equivalent of `make provision` (with dashboard already running locally):
+
+```bash
+podman build -t ysf/raftsample -t localhost/ysf/raftsample .
+podman build -t ysf/raftsample-dashboard -t localhost/ysf/raftsample-dashboard -f Dockerfile.dashboard .
+make dashboard   # or: podman-compose up -d --no-build dashboard
+podman-compose up -d --no-build node_1 node_2 node_3 node_4 node_5
+```
+
+On systems using Docker's compose plugin, replace `podman-compose` with `docker compose`.
+
+## Dashboard
+
+A web dashboard visualizes cluster topology, node roles (Leader / Follower / Candidate), log replication progress, and a short Raft algorithm reference. It polls each node's `/raft/stats` endpoint every two seconds.
+
+### Two ways to run the dashboard
+
+| Mode | Command | When to use |
+|------|---------|-------------|
+| **Local** (recommended) | `make dashboard` | Run separately before `make provision` to monitor from the start |
+| **Container** | started by `make provision` | When port 3000 is free and no local dashboard is running |
+
+`make provision` calls `ensure-dashboard`: if anything is already responding on port 3000, it **skips** starting the container dashboard. This lets you run the dashboard separately and keep it running across `make down` / `make provision` cycles.
+
+`make dashboard` is **idempotent** — running it again prints "already running" without starting a duplicate.
+
+### Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DASHBOARD_PORT` | `3000` | Dashboard HTTP port |
+| `DASHBOARD_NODES` | `node1:http://localhost:2221,...` (5 nodes) | Comma-separated `id:url` pairs |
+
+The local dashboard defaults to host ports `2221`–`2225` so it can monitor a compose cluster without extra config:
+
+```bash
+make dashboard DASHBOARD_NODES="node1:http://localhost:2221,node2:http://localhost:2222,node3:http://localhost:2223"
+```
+
+### API endpoints
+
+- `GET /` — dashboard UI
+- `GET /api/cluster` — live stats polled from each node
+- `GET /api/algorithm` — Raft algorithm reference data
+
+### Troubleshooting port 3000
+
+If `make provision` fails with `address already in use` on port 3000:
+
+```bash
+make dashboard-status          # see what is running
+make release-dashboard-port    # force-stop local or container dashboard
+make dashboard                 # or make provision
+```
+
+## How to run locally (without containers)
+
+`git clone` this project or download prebuilt executable files in Release.
+
+Start the dashboard first, then run servers in separate terminals:
+
+```bash
+make dashboard
+
+SERVER_PORT=2221 RAFT_NODE_ID=node1 RAFT_PORT=1111 RAFT_VOL_DIR=node_1_data go run ysf/raftsample/cmd/api
+SERVER_PORT=2222 RAFT_NODE_ID=node2 RAFT_PORT=1112 RAFT_VOL_DIR=node_2_data go run ysf/raftsample/cmd/api
+SERVER_PORT=2223 RAFT_NODE_ID=node3 RAFT_PORT=1113 RAFT_VOL_DIR=node_3_data go run ysf/raftsample/cmd/api
+```
+
+Or using prebuilt executables from `make build`:
+
+```bash
+SERVER_PORT=2221 RAFT_NODE_ID=node1 RAFT_PORT=1111 RAFT_VOL_DIR=node_1_data ./artifacts/raftsample.osx
+SERVER_PORT=2222 RAFT_NODE_ID=node2 RAFT_PORT=1112 RAFT_VOL_DIR=node_2_data ./artifacts/raftsample.osx
+SERVER_PORT=2223 RAFT_NODE_ID=node3 RAFT_PORT=1113 RAFT_VOL_DIR=node_3_data ./artifacts/raftsample.osx
 ```
 
 ## Creating clusters
 
-After running the each server, we have 3 servers:
+Every node bootstraps as a single-node cluster and reports **Leader** until followers are joined to a chosen leader. This is intentional — it demonstrates how manual cluster formation works.
 
-* http://localhost:2221 with raft server localhost:1111
-* http://localhost:2222 with raft server localhost:1112
-* http://localhost:2223 with raft server localhost:1113
+### Local cluster (three nodes)
 
-We can check using `/raft/stats` for each server and see that all server initiated as Leader.
+After starting the servers:
 
-Now, manually pick one server as the real Leader, for example http://localhost:2221 with raft server localhost:1111.
-Using Postman, we can register http://localhost:2222 as a Follower to http://localhost:2221 as a Leader.
+- http://localhost:2221 — raft on localhost:1111
+- http://localhost:2222 — raft on localhost:1112
+- http://localhost:2223 — raft on localhost:1113
 
-```curl
-curl --location --request POST 'localhost:2221/raft/join' \
---header 'Content-Type: application/json' \
---data-raw '{
-	"node_id": "node_2", 
-	"raft_address": "127.0.0.1:1112"
-}'
+Check `/raft/stats` on each — all will show `Leader`.
+
+Pick http://localhost:2221 as the leader and register the others. The `node_id` must match each node's `RAFT_NODE_ID`. The `raft_address` must be reachable **from the leader process** (use `127.0.0.1` with each node's raft port):
+
+```bash
+curl -X POST http://localhost:2221/raft/join \
+  -H 'Content-Type: application/json' \
+  -d '{"node_id": "node2", "raft_address": "127.0.0.1:1112"}'
+
+curl -X POST http://localhost:2221/raft/join \
+  -H 'Content-Type: application/json' \
+  -d '{"node_id": "node3", "raft_address": "127.0.0.1:1113"}'
 ```
 
-And doing the same to register http://localhost:2223 as a Follower to http://localhost:2221 as a Leader:
+After joining, verify on the dashboard or via `/raft/stats`:
 
-```curl
-curl --location --request POST 'localhost:2221/raft/join' \
---header 'Content-Type: application/json' \
---data-raw '{
-	"node_id": "node_3", 
-	"raft_address": "127.0.0.1:1113"
-}'
+- http://localhost:2221/raft/stats → **Leader**
+- http://localhost:2222/raft/stats → **Follower**
+- http://localhost:2223/raft/stats → **Follower**
+
+### Compose cluster (five nodes)
+
+```bash
+make dashboard
+make provision
+make join-cluster
 ```
 
-> What happen when we do cURL?
+When using compose, `raft_address` must be reachable **from inside the leader container** on the compose network. Use **service names** and the **internal** raft port (`1111`), not host-mapped ports:
+
+```bash
+curl -X POST http://localhost:2221/raft/join \
+  -H 'Content-Type: application/json' \
+  -d '{"node_id": "node2", "raft_address": "node_2:1111"}'
+```
+
+| Correct (compose) | Wrong |
+|-------------------|-------|
+| `node_2:1111` | `127.0.0.1:1112` |
+| `node_3:1111` | `10.88.0.1:1113` (bridge gateway) |
+| `node_4:1111` | `localhost:1114` |
+
+`make join-cluster` joins all five nodes automatically (`node_2:1111` through `node_5:1111`).
+
+If a previous join attempt used wrong addresses, reset and try again:
+
+```bash
+make reset-cluster
+make dashboard
+make provision
+make join-cluster
+```
+
+> **What happens when you join?**
 >
-> When we running the cURL, we send the data of `node_id` and `raft_address` that being registered as a Voter.
-> We say `Voter` because we don't know the real Leader yet.
-> 
+> The join request sends `node_id` and `raft_address` to the leader's `/raft/join` endpoint.
+> The leader calls `AddVoter` to add the node to the raft configuration, then replicates
+> log entries to it. The follower receives AppendEntries RPCs, steps down from its solo
+> leadership, and becomes a **Follower**.
 >
-> In server http://localhost:2221 it will add the configuration stating that http://localhost:2222 and http://localhost:2223
-> now is a Voter.
-> After add the Voter, raft will choose the server http://localhost:2221 as the Leader.
->
-> Adding Voter must be done in Leader server, that's why we always send to the same server for adding server.
-> You can see that we always call port 2221 both for adding port 2222 or 2223
-
-Then, check each of this endpoint, it will return the status that the port 2221 is now the only leader and the other is just a follower:
-
-* http://localhost:2221/raft/stats
-* http://localhost:2222/raft/stats
-* http://localhost:2223/raft/stats
-
-Now, raft cluster already created!
-
-## Using Docker
-
-First, build the image using command: `docker build -t ysf/raftsample .`
-
-Then, run using docker compose `docker-compose up`.
-
-To connect between cluster, use docker gateway IP, see using `docker network inspect bridge`,
-so instead of 
-
-```curl
-curl --location --request POST 'localhost:2221/raft/join' \
---header 'Content-Type: application/json' \
---data-raw '{
-	"node_id": "node_2", 
-	"raft_address": "127.0.0.1:1112"
-}'
-```
-
-You must change the `127.0.0.1` to Bridge IP from docker inspect command, for example:
-
-```curl
-curl --location --request POST 'localhost:2221/raft/join' \
---header 'Content-Type: application/json' \
---data-raw '{
-	"node_id": "node_2", 
-	"raft_address": "172.17.0.1:1112"
-}'
-```
+> Join requests must go to the current leader. If the leader cannot reach the
+> `raft_address` you provide, it will fail to maintain quorum and may show as
+> **Candidate** while other nodes remain independent **Leaders**.
 
 ## Store, Get and Delete Data
 
@@ -131,7 +273,7 @@ As already mentioned before, this cluster will create a simple distributed KV st
 This means, all writes command (Store and Delete) **must** redirected to the Leader server, since the Leader server is the only one
 that can do `Apply` in raft protocol. After doing Store and Delete, we can make sure that the Raft already committed the message to all Follower servers.
 
-Then, in `Get` method in order to fetch data, we can use the internal database instead calling `raft.Apply`. 
+Then, in `Get` method in order to fetch data, we can use the internal database instead calling `raft.Apply`.
 This makes all Get command can be targeted to any server, not only the Leader.
 
 So, why we call it _eventual consistency in read_ while we can make sure that every after Store and Delete response returned it means that the raft already applied the logs to n quorum servers?
